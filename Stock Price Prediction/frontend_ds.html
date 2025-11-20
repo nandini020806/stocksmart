@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>📈 Live Stock Predictor - C Server Edition</title>
+<style>
+body { font-family: "Poppins", sans-serif; margin:0; background:#f7faff; color:#222;}
+header { background: linear-gradient(135deg, #007bff, #00b4d8); color:white; padding:1.5rem; text-align:center;}
+main { max-width:1000px; margin:2rem auto; padding:1rem;}
+.card { background:white; padding:1.5rem; border-radius:12px; box-shadow:0 3px 10px rgba(0,0,0,0.1); margin-bottom:2rem;}
+.form-row { display:flex; flex-wrap:wrap; gap:0.7rem; margin-top:0.5rem;}
+input, button { padding:0.7rem; border-radius:8px; border:1px solid #ccc; font-size:1rem;}
+input { flex:1;}
+button { background:#007bff; color:white; border:none; cursor:pointer;}
+button:hover { background:#0056b3;}
+table { width:100%; border-collapse:collapse; margin-top:1rem;}
+th, td { padding:10px; text-align:center; border-bottom:1px solid #ddd;}
+th { background:#007bff; color:white;}
+.profit { color:green; }
+.loss { color:red; }
+footer { text-align:center; padding:1rem; background:#007bff; color:white; margin-top: 2rem;}
+.hidden { display:none; }
+#alertBox { background:#fff3cd; border:1px solid #ffeeba; padding:1rem; border-radius:10px; color:#856404; margin-bottom:1rem; }
+#authSection { max-width:400px; margin:100px auto;}
+.loader {
+    border: 4px solid #f3f3f3; border-top: 4px solid #007bff;
+    border-radius: 50%; width: 20px; height: 20px;
+    animation: spin 1s linear infinite; margin: 0 auto;
+}
+@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<header>
+<h1>📈 Live Stock Predictor</h1>
+<p>Powered by a C Web Server & Linear Regression</p>
+</header>
+
+<div id="authSection">
+  <div class="card" id="loginCard">
+    <h2>Login</h2>
+    <input id="loginUser" placeholder="Username" />
+    <input id="loginPass" type="password" placeholder="Password" />
+    <button onclick="login()">Login</button>
+    <p>Don't have an account? <a href="#" onclick="toggleAuth()">Sign up</a></p>
+  </div>
+  <div class="card hidden" id="signupCard">
+    <h2>Signup</h2>
+    <input id="signupUser" placeholder="Username" />
+    <input id="signupPass" type="password" placeholder="Password" />
+    <button onclick="signup()">Create Account</button>
+    <p>Already have an account? <a href="#" onclick="toggleAuth()">Login</a></p>
+  </div>
+</div>
+
+<main id="mainApp" class="hidden">
+  <div id="alertBox" class="hidden">
+    ⚠️ <strong>Note:</strong> API data is updating. Due to the Alpha Vantage free tier limit (25 requests/day), this demo refreshes every 60 seconds.
+  </div>
+
+  <div class="card">
+    <h2>Add Stock to Portfolio</h2>
+    <form id="stockForm" class="form-row">
+      <input id="symbol" placeholder="Symbol (e.g., IBM)" required />
+      <input id="company" placeholder="Company (e.g., IBM Corp.)" required />
+      <input id="buy_price" type="number" placeholder="Your Buy Price" required />
+      <input id="volume" type="number" placeholder="Your Volume" required />
+      <button type="submit">Add Stock</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Your Portfolio</h2>
+    <table id="stockTable">
+      <thead>
+        <tr>
+          <th>Symbol</th>
+          <th>Company</th>
+           <th>Buy $</th>
+          <th>Original $</th>
+          <th>Predicted $</th>
+          <th>Volume</th>
+          <th>P/L $</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+          <!-- Data will be loaded by JS -->
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Prediction Chart (Original vs. Predicted)</h2>
+    <canvas id="trendChart"></canvas>
+  </div>
+
+  <button onclick="logout()">🚪 Logout</button>
+</main>
+
+<footer>© 2025 Stock Predictor | C Server Edition</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+/* ===================== Local Storage Backend ===================== */
+const USERS_KEY = "mockUsers";
+const CURRENT_USER_KEY = "currentUser";
+let stocks = [];
+let chart; // Global chart instance
+const tbody = document.querySelector("#stockTable tbody");
+const alertBox = document.getElementById("alertBox");
+
+/* --- Auth (Unchanged) --- */
+function toggleAuth() {
+  document.getElementById("loginCard").classList.toggle("hidden");
+  document.getElementById("signupCard").classList.toggle("hidden");
+}
+function signup() {
+  const user = document.getElementById("signupUser").value.trim();
+  const pass = document.getElementById("signupPass").value.trim();
+  if (!user || !pass) { alert("Fill all fields!"); return; }
+  let users = JSON.parse(localStorage.getItem(USERS_KEY) || "{}");
+  if (users[user]) { alert("User exists!"); return; }
+  users[user] = pass;
+  localStorage.setItem(USERS_KEY, JSON.stringify(users));
+  alert("Signup successful!"); toggleAuth();
+}
+function login() {
+  const user = document.getElementById("loginUser").value.trim();
+  const pass = document.getElementById("loginPass").value.trim();
+  let users = JSON.parse(localStorage.getItem(USERS_KEY) || "{}");
+  if (!users[user] || users[user] !== pass) { alert("Invalid credentials!"); return; }
+  localStorage.setItem(CURRENT_USER_KEY, user);
+  loadApp();
+}
+function logout() {
+  const user = localStorage.getItem(CURRENT_USER_KEY);
+  // Save portfolio before logging out
+  localStorage.setItem(user, JSON.stringify(stocks));
+  localStorage.removeItem(CURRENT_USER_KEY);
+  location.reload();
+}
+function loadApp() {
+    const user = localStorage.getItem(CURRENT_USER_KEY);
+    if (user) {
+        stocks = JSON.parse(localStorage.getItem(user) || "[]");
+        document.getElementById("authSection").classList.add("hidden");
+        document.getElementById("mainApp").classList.remove("hidden");
+        alertBox.classList.remove("hidden");
+        renderStocks(); // Initial render
+    }
+}
+
+/* --- Stock Table & Chart (HEAVILY UPDATED) --- */
+
+/**
+ * @brief Fetches prediction data from our C server.
+ */
+async function fetchPrediction(symbol) {
+    const C_SERVER_URL = "http://localhost:8080/predict/";
+    try {
+        const response = await fetch(C_SERVER_URL + symbol);
+        if (!response.ok) {
+            console.error(`Server error for ${symbol}: ${response.statusText}`);
+            return null;
+        }
+        const data = await response.json();
+        return data;
+    } catch (e) {
+        console.error(`Fetch error for ${symbol}: C server is likely not running.`, e);
+        return null; // C server is not running or blocked
+    }
+}
+
+/**
+ * @brief Main function to re-fetch all data and update the UI.
+ */
+async function renderStocks() {
+    tbody.innerHTML = ""; // Clear table
+    let labels = [];
+    let originalPrices = [];
+    let predictedPrices = [];
+
+    // Show loading state
+    if (stocks.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8">No stocks in your portfolio. Add one above.</td></tr>';
+    }
+
+    for (const stock of stocks) {
+        // Show a loading row first
+        const loadingRow = document.createElement("tr");
+        loadingRow.innerHTML = `
+            <td>${stock.symbol}</td>
+            <td>${stock.company}</td>
+            <td>$${stock.buy_price}</td>
+            <td colspan="4"><div class="loader"></div></td>
+            <td><button onclick="deleteStock('${stock.symbol}')" disabled>❌</button></td>
+        `;
+        tbody.appendChild(loadingRow);
+
+        // Fetch the live data
+        const data = await fetchPrediction(stock.symbol);
+        
+        // Update stock object with live data
+        if (data) {
+            stock.curr_price = data.original;
+            stock.predicted_price = data.predicted;
+        } else {
+            // Handle error case (server down)
+            stock.curr_price = "Error";
+            stock.predicted_price = "Error";
+        }
+
+        const profitAmt = (stock.curr_price - stock.buy_price) * stock.volume;
+        
+        // Update the row with real data
+        loadingRow.innerHTML = `
+            <td>${stock.symbol}</td>
+            <td>${stock.company}</td>
+            <td>$${stock.buy_price}</td>
+            <td>$${stock.curr_price}</td>
+            <td>$${stock.predicted_price}</td>
+            <td>${stock.volume}</td>
+            <td class="${profitAmt >= 0 ? 'profit' : 'loss'}">$${profitAmt.toFixed(2)}</td>
+            <td><button onclick="deleteStock('${stock.symbol}')">❌</button></td>
+        `;
+
+        // Add data to chart arrays (only if valid)
+        if (data) {
+            labels.push(stock.symbol);
+            originalPrices.push(stock.curr_price);
+            predictedPrices.push(stock.predicted_price);
+        }
+    }
+
+    // Update the chart with the new data
+    drawChart(labels, originalPrices, predictedPrices);
+    
+    // Save the updated stock data (with new prices) to local storage
+    const user = localStorage.getItem(CURRENT_USER_KEY);
+    if(user) {
+        localStorage.setItem(user, JSON.stringify(stocks));
+    }
+}
+
+/* --- Add/Delete Stocks (Slightly Modified) --- */
+document.getElementById("stockForm").addEventListener("submit", e => {
+    e.preventDefault();
+    const symbol = document.getElementById("symbol").value.trim().toUpperCase();
+    const company = document.getElementById("company").value.trim();
+    const buy_price = parseFloat(document.getElementById("buy_price").value);
+    const volume = parseInt(document.getElementById("volume").value);
+    
+    if (!symbol || !company || !buy_price || !volume) {
+        alert("Fill all required fields!");
+        return;
+    }
+    
+    const existing = stocks.find(s => s.symbol === symbol);
+    if (existing) {
+        // Update existing
+        existing.buy_price = buy_price;
+        existing.volume = volume;
+    } else {
+        // Add new
+        stocks.push({ symbol, company, buy_price, volume, curr_price: 0, predicted_price: 0 });
+    }
+    
+    document.getElementById("stockForm").reset();
+    renderStocks(); // Re-render with the new stock
+});
+
+function deleteStock(symbol) {
+    stocks = stocks.filter(s => s.symbol !== symbol);
+    renderStocks(); // Re-render without the deleted stock
+}
+
+/* --- Chart (UPDATED) --- */
+function drawChart(labels, originalData, predictedData) {
+    if (chart) chart.destroy(); // Destroy old chart instance
+    const ctx = document.getElementById("trendChart").getContext("2d");
+    chart = new Chart(ctx, {
+        type: "bar", // Bar chart is better for comparing individual stocks
+        data: {
+            labels: labels,
+            datasets: [
+                {
+                    label: "Original Price",
+                    data: originalData,
+                    backgroundColor: "rgba(0, 123, 255, 0.7)",
+                    borderColor: "rgba(0, 123, 255, 1)",
+                    borderWidth: 1
+                },
+                {
+                    label: "Predicted Price",
+                    data: predictedData,
+                    backgroundColor: "rgba(40, 167, 69, 0.7)",
+                    borderColor: "rgba(40, 167, 69, 1)",
+                    borderWidth: 1
+                }
+            ]
+        },
+        options: {
+            scales: {
+                y: { beginAtZero: false }
+            }
+        }
+    });
+}
+
+/* --- Auto Refresh --- */
+// WARNING: Alpha Vantage Free API is limited to 25 requests per day.
+// Setting this to 60 seconds (60000ms) is safer.
+// 5000ms (5s) will get you rate-limited very quickly.
+setInterval(renderStocks, 60000); // Refresh every 60 seconds
+
+/* --- Auto-login --- */
+if (localStorage.getItem(CURRENT_USER_KEY)) {
+    loadApp();
+}
+</script>
+
+</body>
+</html>
